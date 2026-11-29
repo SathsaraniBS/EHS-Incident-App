@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 
 // File location: public/images/logo2.jpeg
-const LOGO_SRC = '/images/logo2.jpeg';
+const LOGO_SRC = '/images/logo.png';
 
 // Blends the JPEG into the red background so only the white logo artwork shows
 // (no visible box around it).
