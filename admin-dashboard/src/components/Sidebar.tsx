@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -18,12 +19,19 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
+// File location: public/images/logo2.jpeg
+const LOGO_SRC = '/images/logo2.jpeg';
+
+// Blends the JPEG into the red background so only the white logo artwork shows
+// (no visible box around it).
+const LOGO_BLEND = 'object-contain mix-blend-luminosity contrast-200';
+
 type NavGroup = 'main' | 'admin';
 
 interface NavItem {
   href: string;
   label: string;
-  icon: LucideIcon;
+  icon: LucideIcon; // used on the mobile top bar only
   roles: string[];
   group: NavGroup;
   isActive: (pathname: string) => boolean;
@@ -92,20 +100,20 @@ export default function Sidebar() {
     router.refresh();
   };
 
-  const renderDesktopLink = ({ href, label, icon: Icon, isActive }: NavItem) => {
+  // Desktop nav link: label only, no icon
+  const renderDesktopLink = ({ href, label, isActive }: NavItem) => {
     const active = isActive(pathname);
     return (
       <Link
         key={href}
         href={href}
         aria-current={active ? 'page' : undefined}
-        className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+        className={`flex items-center rounded-xl px-4 py-2.5 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
           active
             ? 'bg-white/20 text-white shadow-sm'
             : 'text-white/90 hover:bg-white/10 hover:text-white'
         }`}
       >
-        <image src={Icon} alt="" className="h-4 w-4 shrink-0" />
         <span className="truncate">{label}</span>
       </Link>
     );
@@ -116,12 +124,16 @@ export default function Sidebar() {
       {/* ===== Mobile top bar ===== */}
       <header className="md:hidden bg-gradient-to-r from-[#d4001a] to-[#9b0013] text-white px-4 py-3 space-y-3 shadow-md">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15">
-              <ShieldAlert className="h-4 w-4 text-white" />
-            </div>
-            <span className="text-base font-bold lowercase tracking-wide">bondville</span>
-          </div>
+          <span className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl">
+            <Image
+              src={LOGO_SRC}
+              alt="Bondville Logo"
+              width={96}
+              height={96}
+              priority
+              className={`h-full w-full ${LOGO_BLEND}`}
+            />
+          </span>
           <button
             onClick={handleSignOut}
             className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
@@ -155,13 +167,18 @@ export default function Sidebar() {
           strokeWidth={1.25}
         />
 
-        {/* Brand */}
-        <div className="relative flex flex-col items-center px-6 pb-6 pt-8">
-          <div className="mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-white shadow-lg shadow-red-950/30">
-            <ShieldAlert className="h-8 w-8 text-red-600" strokeWidth={2.25} />
-          </div>
-          <h2 className="text-2xl font-extrabold lowercase leading-none tracking-tight">bondville</h2>
-          <span className="mt-1 text-[11px] font-medium text-white/70">EHS Portal</span>
+        {/* Brand: logo only, centered */}
+        <div className="relative flex items-center justify-center px-6 pb-4 pt-6">
+          <span className="flex h-[120px] w-[120px] items-center justify-center overflow-hidden rounded-2xl p-1">
+            <Image
+              src={LOGO_SRC}
+              alt="Bondville Logo"
+              width={120}
+              height={120}
+              priority
+              className={`h-full w-full ${LOGO_BLEND}`}
+            />
+          </span>
         </div>
 
         {/* Navigation */}
@@ -174,7 +191,7 @@ export default function Sidebar() {
                 type="button"
                 onClick={() => setAdminOpen((v) => !v)}
                 aria-expanded={showAdminGroup}
-                className="flex w-full items-center gap-3 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest text-white/70 hover:text-white"
+                className="flex w-full items-center gap-3 px-4 py-1.5 text-[11px] font-bold uppercase tracking-widest text-white/70 hover:text-white"
               >
                 <span>Admin</span>
                 <span className="h-px flex-1 bg-white/25" />
@@ -192,12 +209,8 @@ export default function Sidebar() {
           {user && (
             <div className="rounded-xl bg-black/20 px-3 py-2.5">
               <div className="flex items-center gap-2">
-                <span
-                  className={`h-2 w-2 rounded-full ${isAdmin ? 'bg-emerald-400' : 'bg-amber-300'}`}
-                />
-                <p className="text-xs font-semibold">
-                  {isAdmin ? 'Editing open (Admin)' : 'View only'}
-                </p>
+                <span className={`h-2 w-2 rounded-full ${isAdmin ? 'bg-emerald-400' : 'bg-amber-300'}`} />
+                <p className="text-xs font-semibold">{isAdmin ? 'Editing open (Admin)' : 'View only'}</p>
               </div>
               <p className="mt-0.5 pl-4 text-[10px] text-white/60">
                 {isAdmin ? 'Admin: edit any time' : 'Editing is restricted'}
