@@ -306,7 +306,7 @@ export default function UsersPage() {
                 const isMe = u.id === meId;
                 return (
                   <tr key={u.id} className="hover:bg-slate-50/80 transition">
-                    <td className="px-4 py-3.5 font-mono font-bold text-red-600">#{u.id}</td>
+                    <td className="px-4 py-3.5 font-mono font-bold text-red-600">{u.id}</td>
                     <td className="px-4 py-3.5 font-semibold text-slate-900">
                       {u.full_name}
                       {isMe && <span className="ml-2 text-[10px] font-bold uppercase text-slate-400">(you)</span>}

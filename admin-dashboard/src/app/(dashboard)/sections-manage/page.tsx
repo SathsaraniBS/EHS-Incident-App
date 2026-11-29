@@ -233,7 +233,7 @@ export default function AdminSectionManagementPage() {
                   const totalMarks = sec.criteria.reduce((sum, c) => sum + c.allocated, 0);
                   return (
                     <tr key={sec.id} className="hover:bg-slate-50/80 transition">
-                      <td className="py-3.5 px-4 font-mono text-slate-400 font-semibold">#{sec.id}</td>
+                      <td className="py-3.5 px-4 font-mono text-slate-400 font-semibold">{sec.id}</td>
                       <td className="py-3.5 px-4 font-bold text-slate-900 flex items-center gap-2">
                         <Building2 className="w-4 h-4 text-red-600 shrink-0" />
                         {sec.name}

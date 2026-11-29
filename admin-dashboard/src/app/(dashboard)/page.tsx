@@ -205,7 +205,7 @@ export default function AdminDashboard() {
 
                 return (
                   <tr key={item.id} className="hover:bg-slate-50/80 transition">
-                    <td className="px-4 py-3.5 font-mono font-bold text-red-600">#{item.id}</td>
+                    <td className="px-4 py-3.5 font-mono font-bold text-red-600">{item.id}</td>
                     <td className="px-4 py-3.5 font-semibold text-slate-900">{item.section}</td>
                     <td className="px-4 py-3.5 text-slate-700 font-medium">{item.location}</td>
                     <td
