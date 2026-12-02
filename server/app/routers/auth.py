@@ -12,16 +12,9 @@ from app.core.security import (
     DUMMY_HASH,
     create_access_token,
     decode_access_token,
+    hash_password,
     verify_password,
 )
-
-# The password-hashing helper has a different name in different projects.
-# Whichever one your app/core/security.py defines will be picked up here.
-try:
-    from app.core.security import hash_password
-except ImportError:  # pragma: no cover
-    from app.core.security import get_password_hash as hash_password
-
 from app.models.user import User
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
@@ -77,6 +70,9 @@ def validate_new_password(password: str) -> str | None:
         return "New password must contain a lowercase letter"
     if not re.search(r"\d", password):
         return "New password must contain a number"
+    # bcrypt only accepts up to 72 bytes; hash_password() raises above that.
+    if len(password.encode("utf-8")) > 72:
+        return "New password is too long (maximum 72 bytes)"
     return None
 
 

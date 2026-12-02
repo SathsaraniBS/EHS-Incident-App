@@ -40,7 +40,8 @@ export async function proxy(req: NextRequest) {
   if (
     role === 'client' &&
     !pathname.startsWith('/sections') &&
-    !pathname.startsWith('/api/sections')
+    !pathname.startsWith('/api/sections') &&
+    !pathname.startsWith('/my-profile')
   ) {
     return NextResponse.redirect(new URL('/sections', req.url));
   }
