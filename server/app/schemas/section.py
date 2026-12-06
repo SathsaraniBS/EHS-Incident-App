@@ -50,6 +50,8 @@ class SectionSummary(BaseModel):
     responsible: str
     category: str
     allocated_score: int
+    # allocated marks of the items already evaluated in this cycle (used for the % score)
+    evaluated_allocated_score: int = 0
     actual_score: int
     adjustable_score: int
     total_items: int

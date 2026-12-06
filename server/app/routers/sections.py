@@ -1,7 +1,7 @@
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, func
+from sqlalchemy import and_, case, func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -88,6 +88,10 @@ def list_sections(cycle_id: int | None = Query(None), db: Session = Depends(get_
             func.count(AuditChecklist.id).label("total_items"),
             func.count(ChecklistResult.id).label("evaluated_items"),
             func.coalesce(func.sum(AuditChecklist.allocated_score), 0).label("allocated"),
+            # allocated marks of the items that already have a result in this cycle
+            func.coalesce(
+                func.sum(case((ChecklistResult.id.isnot(None), AuditChecklist.allocated_score), else_=0)), 0
+            ).label("evaluated_allocated"),
             func.coalesce(func.sum(ChecklistResult.actual), 0).label("actual"),
             func.coalesce(func.sum(ChecklistResult.adjustable), 0).label("adjustable"),
         )
@@ -102,7 +106,9 @@ def list_sections(cycle_id: int | None = Query(None), db: Session = Depends(get_
         SectionSummary(
             id=r.id, name=r.name, slug=slugify(r.name),
             responsible=r.responsible_person or "Not Assigned", category="",
-            allocated_score=int(r.allocated), actual_score=int(r.actual),
+            allocated_score=int(r.allocated),
+            evaluated_allocated_score=int(r.evaluated_allocated),
+            actual_score=int(r.actual),
             adjustable_score=int(r.adjustable),
             total_items=r.total_items, evaluated_items=r.evaluated_items,
         )
@@ -130,6 +136,7 @@ def get_section(slug: str, cycle_id: int | None = Query(None), db: Session = Dep
         responsible=sec.responsible_person or "Not Assigned",
         category=" / ".join(cats[:3]),
         allocated_score=sum(i.allocated for i in items),
+        evaluated_allocated_score=sum(i.allocated for i in items if i.evaluated),
         actual_score=sum(i.actual or 0 for i in items),
         adjustable_score=sum(i.adjustable or 0 for i in items),
         total_items=len(items),
