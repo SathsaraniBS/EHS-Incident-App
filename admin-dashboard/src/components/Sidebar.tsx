@@ -60,22 +60,26 @@ export default function Sidebar() {
   const [adminOpen, setAdminOpen] = useState(true);
 
   // Load session from localStorage with a safe fallback
+    // Load the signed-in user from the server (same source as the My Profile page)
   useEffect(() => {
-    try {
-      const storedUser = localStorage.getItem('bondville_user');
-      if (storedUser) {
-        const parsed = JSON.parse(storedUser);
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/me', { cache: 'no-store', signal: controller.signal });
+        if (!res.ok) {
+          setUser(null);
+          return;
+        }
+        const data = await res.json();
         setUser({
-          full_name: parsed.name || parsed.email || 'Admin User',
-          role: parsed.role || 'admin',
+          full_name: data.full_name || data.email,
+          role: data.role,
         });
-      } else {
-        // Fallback default for testing if localStorage is empty
-        setUser({ full_name: 'BSS (Turnaround Coordinator)', role: 'admin' });
+      } catch {
+        if (!controller.signal.aborted) setUser(null);
       }
-    } catch {
-      setUser({ full_name: 'Admin User', role: 'admin' });
-    }
+    })();
+    return () => controller.abort();
   }, []);
 
   // Wait for the session before rendering links, so clients never see admin items flash
@@ -223,7 +227,7 @@ export default function Sidebar() {
               {initial}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-bold leading-tight">{user?.full_name ?? 'Loading…'}</p>
+              <p className="truncate text-sm font-bold leading-tight">{user?.full_name ?? ''}</p>
               {user && <p className="text-[10px] font-medium uppercase tracking-wider text-white/60">{user.role}</p>}
             </div>
             <button
