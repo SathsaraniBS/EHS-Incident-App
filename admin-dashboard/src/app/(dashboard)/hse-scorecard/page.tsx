@@ -7,34 +7,33 @@ import { Award, ArrowUpDown, RefreshCw, ShieldCheck } from 'lucide-react';
 type ScoreRow = {
   id: number;
   no: number;
-  section_id: number | null;
+  slug: string;
   section: string;
   responsible: string;
   allocated: number;
+  evaluatedAllocated: number; // allocated marks of the items already audited
   actual: number;
   adjustable: number;
+  evaluatedItems: number;
+  totalItems: number;
 };
 
-type ScorecardResponse = {
-  cycle: { id: number; label: string };
+type ScorecardData = {
+  periodLabel: string;
   sections: ScoreRow[];
 };
 
 type Method = 'average' | 'weighted';
 type SortMode = 'default' | 'lowest' | 'highest';
+type RowStatus = 'not-started' | 'in-progress' | 'completed';
 
 /* ---------------------------------------------------------------------------
- * SETTINGS
+ * DATA LOADING
+ * This page uses the same Next.js routes as the Sections Audit page
+ * (/api/sections and /api/sections/cycles). They run on the server, read the
+ * login cookie and call the FastAPI backend for you, so no token handling is
+ * needed in this file.
  * ------------------------------------------------------------------------- */
-
-// The page calls the Next.js route /api/scorecard (src/app/api/scorecard/route.ts).
-// That route reads the login cookie and forwards the request to FastAPI.
-
-// Section name links to `${SECTION_PAGE_BASE}/${section_id}`.
-// Leave empty ('') until you know the Sections Audit page route, e.g. '/sections'.
-const SECTION_PAGE_BASE = '';
-
-/* ------------------------------------------------------------------------- */
 
 class ApiError extends Error {
   status: number;
@@ -44,38 +43,108 @@ class ApiError extends Error {
   }
 }
 
-async function fetchScorecard(signal: AbortSignal): Promise<ScorecardResponse> {
-  const res = await fetch('/api/scorecard', { signal, cache: 'no-store' });
+type Raw = Record<string, unknown>;
 
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { detail?: string };
-    if (res.status === 401) throw new ApiError('Your session has expired. Please sign in again.', 401);
-    if (res.status === 403) throw new ApiError('You do not have permission to view the scorecard.', 403);
-    if (res.status === 404) throw new ApiError(body.detail || 'No scorecard data has been loaded yet.', 404);
-    throw new ApiError(body.detail || `The server returned an error (${res.status}).`, res.status);
-  }
+// The backend may send snake_case or camelCase; accept both.
+const pick = (o: Raw, ...keys: string[]): unknown => {
+  for (const k of keys) if (o[k] !== undefined && o[k] !== null) return o[k];
+  return undefined;
+};
+const num = (v: unknown): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const str = (v: unknown, fallback = ''): string => (typeof v === 'string' && v.trim() ? v : fallback);
 
-  const json = (await res.json()) as ScorecardResponse;
-  if (!json || !json.cycle || !Array.isArray(json.sections)) {
+async function getJson(url: string, signal: AbortSignal): Promise<unknown> {
+  const res = await fetch(url, { signal, cache: 'no-store', credentials: 'same-origin' });
+  if (res.status === 401) throw new ApiError('Your session has expired. Please sign in again.', 401);
+  if (res.status === 403) throw new ApiError('You do not have permission to view the scorecard.', 403);
+  if (res.status === 404) throw new ApiError('No audit cycle has been created yet.', 404);
+  if (!res.ok) throw new ApiError(`The server returned an error (${res.status}).`, res.status);
+  return res.json();
+}
+
+async function fetchScorecard(signal: AbortSignal): Promise<ScorecardData> {
+  const sectionsJson = await getJson('/api/sections', signal);
+  if (!Array.isArray(sectionsJson)) {
     throw new ApiError('The server sent an unexpected response.', 500);
   }
-  return json;
+
+  // The period label is nice to have; the page still works without it.
+  let periodLabel = '';
+  try {
+    const cyclesJson = await getJson('/api/sections/cycles', signal);
+    if (Array.isArray(cyclesJson) && cyclesJson.length > 0) {
+      const first = cyclesJson[0] as Raw;
+      periodLabel = str(pick(first, 'label', 'name'));
+    }
+  } catch (err) {
+    if (signal.aborted) throw err;
+  }
+
+  const sections: ScoreRow[] = (sectionsJson as Raw[]).map((s, i) => ({
+    id: num(pick(s, 'id')),
+    no: i + 1,
+    slug: str(pick(s, 'slug')),
+    section: str(pick(s, 'name'), 'Unnamed section'),
+    responsible: str(pick(s, 'responsible', 'responsible_person'), 'Not Assigned'),
+    allocated: num(pick(s, 'allocated_score', 'allocatedScore', 'allocated')),
+    evaluatedAllocated: num(
+      pick(s, 'evaluated_allocated_score', 'evaluatedAllocatedScore') ??
+        pick(s, 'allocated_score', 'allocatedScore', 'allocated'),
+    ),
+    actual: num(pick(s, 'actual_score', 'actualScore', 'actual')),
+    adjustable: num(pick(s, 'adjustable_score', 'adjustableScore', 'adjustable')),
+    evaluatedItems: num(pick(s, 'evaluated_items', 'evaluatedItems')),
+    totalItems: num(pick(s, 'total_items', 'totalItems')),
+  }));
+
+  return { periodLabel, sections };
 }
+
+/* ------------------------------------------------------------------------- */
 
 const toPct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
 const fmt = (n: number) => n.toFixed(1);
 
-function PercentBar({ value, tone }: { value: number; tone: 'actual' | 'adjustable' }) {
+const getStatus = (evaluated: number, total: number): RowStatus => {
+  if (evaluated <= 0) return 'not-started';
+  if (evaluated < total) return 'in-progress';
+  return 'completed';
+};
+
+const STATUS_STYLE: Record<RowStatus, { label: string; className: string }> = {
+  'not-started': { label: 'Not started', className: 'bg-slate-100 text-slate-500 border-slate-200' },
+  'in-progress': { label: 'In progress', className: 'bg-amber-50 text-amber-700 border-amber-200' },
+  completed: { label: 'Completed', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+};
+
+// 90% and above green, 75-89% amber, below 75% red
+const scoreText = (p: number) => (p >= 90 ? 'text-emerald-600' : p >= 75 ? 'text-amber-600' : 'text-rose-600');
+const scoreBar = (p: number) => (p >= 90 ? 'bg-emerald-500' : p >= 75 ? 'bg-amber-500' : 'bg-rose-500');
+
+function PercentBar({
+  value,
+  tone,
+  colored,
+}: {
+  value: number;
+  tone: 'actual' | 'adjustable';
+  colored: boolean;
+}) {
   const width = Math.min(100, Math.max(0, value));
+  const barClass = tone === 'adjustable' ? 'bg-slate-300' : colored ? scoreBar(value) : 'bg-slate-700';
   return (
     <div className="flex items-center justify-end gap-2">
       <div className="hidden h-2 w-20 overflow-hidden rounded-full bg-slate-100 sm:block" aria-hidden="true">
-        <div
-          className={`h-full rounded-full ${tone === 'actual' ? 'bg-slate-700' : 'bg-slate-300'}`}
-          style={{ width: `${width}%` }}
-        />
+        <div className={`h-full rounded-full ${barClass}`} style={{ width: `${width}%` }} />
       </div>
-      <span className="w-14 text-right tabular-nums">{fmt(value)}%</span>
+      <span
+        className={`w-14 text-right tabular-nums ${tone === 'actual' && colored ? `font-semibold ${scoreText(value)}` : ''}`}
+      >
+        {fmt(value)}%
+      </span>
     </div>
   );
 }
@@ -105,8 +174,8 @@ export default function HseScorecardPage() {
   const [method, setMethod] = useState<Method>('average');
   const [sort, setSort] = useState<SortMode>('default');
 
-  const [payload, setPayload] = useState<ScorecardResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [payload, setPayload] = useState<ScorecardData | null>(null);
+  const [error, setError] = useState<{ message: string; status: number } | null>(null);
   const [loading, setLoading] = useState(true); // first load only
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
@@ -126,7 +195,11 @@ export default function HseScorecardPage() {
       setError(null);
     } catch (err: unknown) {
       if (controller.signal.aborted) return;
-      setError(err instanceof Error ? err.message : 'Could not load the scorecard.');
+      if (err instanceof ApiError) {
+        setError({ message: err.message, status: err.status });
+      } else {
+        setError({ message: 'Could not load the scorecard.', status: 0 });
+      }
     } finally {
       if (!controller.signal.aborted) {
         setLoading(false);
@@ -150,43 +223,64 @@ export default function HseScorecardPage() {
   const data = useMemo(() => {
     const rows = (payload?.sections ?? []).map((s) => ({
       ...s,
-      actualPct: toPct(s.actual, s.allocated),
-      adjustablePct: toPct(s.adjustable, s.allocated),
+      evaluated: s.evaluatedItems > 0,
+      status: getStatus(s.evaluatedItems, s.totalItems),
+      actualPct: toPct(s.actual, s.evaluatedAllocated),
+      adjustablePct: toPct(s.adjustable, s.evaluatedAllocated),
     }));
 
-    const totals = rows.reduce(
+    // Only sections that have been audited count towards the overall score,
+    // so sections that are still waiting do not pull the result down.
+    const started = rows.filter((r) => r.evaluated);
+
+    const totals = started.reduce(
       (acc, r) => ({
-        allocated: acc.allocated + r.allocated,
+        allocated: acc.allocated + r.evaluatedAllocated,
         actual: acc.actual + r.actual,
         adjustable: acc.adjustable + r.adjustable,
       }),
       { allocated: 0, actual: 0, adjustable: 0 },
     );
 
-    const count = rows.length || 1;
+    const count = started.length;
     const overallActual =
-      method === 'weighted'
-        ? toPct(totals.actual, totals.allocated)
-        : rows.reduce((sum, r) => sum + r.actualPct, 0) / count;
+      count === 0
+        ? null
+        : method === 'weighted'
+          ? toPct(totals.actual, totals.allocated)
+          : started.reduce((sum, r) => sum + r.actualPct, 0) / count;
     const overallAdjustable =
-      method === 'weighted'
-        ? toPct(totals.adjustable, totals.allocated)
-        : rows.reduce((sum, r) => sum + r.adjustablePct, 0) / count;
+      count === 0
+        ? null
+        : method === 'weighted'
+          ? toPct(totals.adjustable, totals.allocated)
+          : started.reduce((sum, r) => sum + r.adjustablePct, 0) / count;
 
-    const lowest = rows.length ? rows.reduce((min, r) => (r.actualPct < min.actualPct ? r : min), rows[0]) : null;
-    const perfect = rows.filter((r) => r.allocated > 0 && r.actual === r.allocated).length;
+    const lowest = started.length
+      ? started.reduce((min, r) => (r.actualPct < min.actualPct ? r : min), started[0])
+      : null;
+    const perfect = started.filter((r) => r.allocated > 0 && r.actual === r.allocated).length;
 
-    return { rows, totals, overallActual, overallAdjustable, lowest, perfect };
+    const itemsEvaluated = rows.reduce((sum, r) => sum + r.evaluatedItems, 0);
+    const itemsTotal = rows.reduce((sum, r) => sum + r.totalItems, 0);
+
+    return { rows, started, totals, overallActual, overallAdjustable, lowest, perfect, itemsEvaluated, itemsTotal };
   }, [payload, method]);
 
   const visibleRows = useMemo(() => {
     const copy = [...data.rows];
-    if (sort === 'lowest') copy.sort((a, b) => a.actualPct - b.actualPct);
-    if (sort === 'highest') copy.sort((a, b) => b.actualPct - a.actualPct);
+    if (sort === 'default') return copy;
+    const dir = sort === 'lowest' ? 1 : -1;
+    // Sections that are not evaluated yet always go to the bottom.
+    copy.sort((a, b) => {
+      if (a.evaluated !== b.evaluated) return a.evaluated ? -1 : 1;
+      return (a.actualPct - b.actualPct) * dir;
+    });
     return copy;
   }, [data.rows, sort]);
 
-  const period = payload?.cycle.label ?? '';
+  const period = payload?.periodLabel ?? '';
+  const noneEvaluated = data.started.length === 0;
 
   return (
     <div className="min-h-screen w-full bg-slate-50 p-4 lg:p-8">
@@ -222,7 +316,15 @@ export default function HseScorecardPage() {
 
       {error && (
         <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          {error}
+          {error.message}
+          {error.status === 401 && (
+            <>
+              {' '}
+              <Link href="/login" className="font-semibold underline">
+                Sign in
+              </Link>
+            </>
+          )}
           {payload ? ' The figures below are from the last successful load.' : ''}
         </div>
       )}
@@ -240,27 +342,29 @@ export default function HseScorecardPage() {
           <section aria-label="Summary" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <KpiCard
               label="HSE score (actual)"
-              value={`${fmt(data.overallActual)}%`}
+              value={data.overallActual === null ? '–' : `${fmt(data.overallActual)}%`}
               hint={
-                method === 'average'
-                  ? `Average of ${data.rows.length} section percentages`
-                  : 'Total actual ÷ total allocated marks'
+                noneEvaluated
+                  ? 'No section has been evaluated yet'
+                  : method === 'average'
+                    ? `Average of ${data.started.length} evaluated section percentages`
+                    : 'Total actual ÷ total allocated marks (evaluated sections)'
               }
             />
             <KpiCard
               label="HSE score (adjustable)"
-              value={`${fmt(data.overallAdjustable)}%`}
-              hint="Adjustable marks ÷ allocated marks"
+              value={data.overallAdjustable === null ? '–' : `${fmt(data.overallAdjustable)}%`}
+              hint="Adjustable marks ÷ allocated marks (evaluated sections)"
             />
             <KpiCard
-              label="Sections at full marks"
-              value={`${data.perfect} of ${data.rows.length}`}
-              hint="Actual score equals allocated score"
+              label="Sections evaluated"
+              value={`${data.started.length} of ${data.rows.length}`}
+              hint={`${data.itemsEvaluated} of ${data.itemsTotal} items audited · ${data.perfect} at full marks`}
             />
             <KpiCard
               label="Lowest section"
               value={data.lowest ? `${fmt(data.lowest.actualPct)}%` : '–'}
-              hint={data.lowest ? `${data.lowest.section} (${data.lowest.responsible})` : 'No sections available'}
+              hint={data.lowest ? `${data.lowest.section} (${data.lowest.responsible})` : 'No evaluated sections yet'}
             />
           </section>
 
@@ -272,7 +376,18 @@ export default function HseScorecardPage() {
                   Section scores
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  Actual % = actual ÷ allocated × 100. Adjustable % uses the adjustable score the same way.
+                  Actual % = actual ÷ allocated × 100, counting only the items already audited. Adjustable % uses the adjustable score the same way.
+                </p>
+                <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" aria-hidden="true" /> 90% and above
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-amber-500" aria-hidden="true" /> 75–89%
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-rose-500" aria-hidden="true" /> Below 75%
+                  </span>
                 </p>
               </div>
 
@@ -312,57 +427,96 @@ export default function HseScorecardPage() {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[56rem] text-sm">
-                <caption className="sr-only">HSE audit scores by section for {period}</caption>
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                    <th scope="col" className="px-4 py-3 text-left font-semibold">No</th>
-                    <th scope="col" className="px-4 py-3 text-left font-semibold">Section</th>
-                    <th scope="col" className="px-4 py-3 text-left font-semibold">Responsible</th>
-                    <th scope="col" className="px-4 py-3 text-right font-semibold">Allocated</th>
-                    <th scope="col" className="px-4 py-3 text-right font-semibold">Actual</th>
-                    <th scope="col" className="px-4 py-3 text-right font-semibold">Adjustable</th>
-                    <th scope="col" className="px-4 py-3 text-right font-semibold">Actual %</th>
-                    <th scope="col" className="px-4 py-3 text-right font-semibold">Adjustable %</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleRows.map((r) => (
-                    <tr key={r.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
-                      <td className="px-4 py-3 text-slate-400 tabular-nums">{r.no}</td>
-                      <td className="px-4 py-3 font-medium text-slate-800">
-                        {SECTION_PAGE_BASE && r.section_id !== null ? (
-                          <Link href={`${SECTION_PAGE_BASE}/${r.section_id}`} className="hover:text-red-600 hover:underline">
-                            {r.section}
-                          </Link>
-                        ) : (
-                          r.section
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">{r.responsible}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{r.allocated}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{r.actual}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{r.adjustable}</td>
-                      <td className="px-4 py-3"><PercentBar value={r.actualPct} tone="actual" /></td>
-                      <td className="px-4 py-3"><PercentBar value={r.adjustablePct} tone="adjustable" /></td>
+            {data.rows.length === 0 ? (
+              <p className="p-6 text-sm text-slate-600">
+                No sections found. Add sections in Section Management, then come back.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[64rem] text-sm">
+                  <caption className="sr-only">HSE audit scores by section for {period}</caption>
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                      <th scope="col" className="px-4 py-3 text-left font-semibold">No</th>
+                      <th scope="col" className="px-4 py-3 text-left font-semibold">Section</th>
+                      <th scope="col" className="px-4 py-3 text-left font-semibold">Responsible</th>
+                      <th scope="col" className="px-4 py-3 text-left font-semibold">Status</th>
+                      <th scope="col" className="px-4 py-3 text-right font-semibold">Allocated</th>
+                      <th scope="col" className="px-4 py-3 text-right font-semibold">Actual</th>
+                      <th scope="col" className="px-4 py-3 text-right font-semibold">Adjustable</th>
+                      <th scope="col" className="px-4 py-3 text-right font-semibold">Actual %</th>
+                      <th scope="col" className="px-4 py-3 text-right font-semibold">Adjustable %</th>
                     </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold text-slate-900">
-                    <td className="px-4 py-3" colSpan={3}>
-                      Overall ({method === 'average' ? 'average of section %' : 'weighted by marks'})
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums">{data.totals.allocated}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{data.totals.actual}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{data.totals.adjustable}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{fmt(data.overallActual)}%</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{fmt(data.overallAdjustable)}%</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {visibleRows.map((r) => {
+                      const badge = STATUS_STYLE[r.status];
+                      return (
+                        <tr
+                          key={r.id}
+                          className={`border-b border-slate-100 last:border-0 hover:bg-slate-50 ${
+                            r.evaluated ? '' : 'text-slate-400'
+                          }`}
+                        >
+                          <td className="px-4 py-3 text-slate-400 tabular-nums">{r.no}</td>
+                          <td className="px-4 py-3 font-medium text-slate-800">
+                            {r.slug ? (
+                              <Link href={`/sections/${r.slug}`} className="hover:text-red-600 hover:underline">
+                                {r.section}
+                              </Link>
+                            ) : (
+                              r.section
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600">{r.responsible}</td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-block rounded-full border px-2 py-0.5 text-xs font-semibold ${badge.className}`}
+                            >
+                              {badge.label}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums">{r.evaluated ? r.evaluatedAllocated : r.allocated}</td>
+                          <td className="px-4 py-3 text-right tabular-nums">{r.evaluated ? r.actual : '–'}</td>
+                          <td className="px-4 py-3 text-right tabular-nums">{r.evaluated ? r.adjustable : '–'}</td>
+                          <td className="px-4 py-3">
+                            {r.evaluated ? (
+                              <PercentBar value={r.actualPct} tone="actual" colored />
+                            ) : (
+                              <span className="block text-right text-xs">Not evaluated</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            {r.evaluated ? (
+                              <PercentBar value={r.adjustablePct} tone="adjustable" colored={false} />
+                            ) : (
+                              <span className="block text-right text-xs">–</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold text-slate-900">
+                      <td className="px-4 py-3" colSpan={4}>
+                        Overall ({method === 'average' ? 'average of section %' : 'weighted by marks'}) ·{' '}
+                        {data.started.length} of {data.rows.length} sections evaluated
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">{data.totals.allocated}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{data.totals.actual}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{data.totals.adjustable}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {data.overallActual === null ? '–' : `${fmt(data.overallActual)}%`}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {data.overallAdjustable === null ? '–' : `${fmt(data.overallAdjustable)}%`}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
           </section>
         </>
       )}

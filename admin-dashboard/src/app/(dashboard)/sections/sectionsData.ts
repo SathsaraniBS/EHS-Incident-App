@@ -22,6 +22,8 @@ export interface AuditSection {
   responsible: string;
   category: string;
   allocatedScore: number;
+  /** Allocated marks of the items already evaluated. Use this as the denominator for a % score. */
+  evaluatedAllocatedScore: number;
   actualScore: number;
   adjustableScore: number;
   totalItems: number;
@@ -92,6 +94,7 @@ interface ApiSection {
   responsible: string;
   category: string;
   allocated_score: number;
+  evaluated_allocated_score?: number;
   actual_score: number;
   adjustable_score: number;
   total_items: number;
@@ -107,6 +110,7 @@ const toSection = (s: ApiSection): AuditSection => ({
   responsible: s.responsible,
   category: s.category,
   allocatedScore: s.allocated_score,
+  evaluatedAllocatedScore: s.evaluated_allocated_score ?? s.allocated_score,
   actualScore: s.actual_score,
   adjustableScore: s.adjustable_score,
   totalItems: s.total_items,
