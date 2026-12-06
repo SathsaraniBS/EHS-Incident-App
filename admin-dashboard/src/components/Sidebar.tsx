@@ -16,15 +16,18 @@ import {
   Building2,
   LogOut,
   ChevronDown,
+  UserRound,
   type LucideIcon,
 } from 'lucide-react';
 
-// File location: public/images/logo2.jpeg
+// File location: public/images/logo.png
 const LOGO_SRC = '/images/logo.png';
 
-// Blends the JPEG into the red background so only the white logo artwork shows
+// Blends the logo into the red background so only the white artwork shows
 // (no visible box around it).
 const LOGO_BLEND = 'object-contain mix-blend-luminosity contrast-200';
+
+const PROFILE_HREF = '/my-profile';
 
 type NavGroup = 'main' | 'admin';
 
@@ -57,10 +60,11 @@ export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [adminOpen, setAdminOpen] = useState(true);
 
-  // Load session from localStorage with a safe fallback
-    // Load the signed-in user from the server (same source as the My Profile page)
+  // Load the signed-in user from the server (same source as the My Profile page)
   useEffect(() => {
     const controller = new AbortController();
     (async () => {
@@ -72,11 +76,13 @@ export default function Sidebar() {
         }
         const data = await res.json();
         setUser({
-          full_name: data.full_name || data.email,
+          full_name: data.full_name || data.email || 'User',
           role: data.role,
         });
       } catch {
         if (!controller.signal.aborted) setUser(null);
+      } finally {
+        if (!controller.signal.aborted) setSessionLoaded(true);
       }
     })();
     return () => controller.abort();
@@ -92,9 +98,21 @@ export default function Sidebar() {
   const showAdminGroup = adminOpen || adminHasActive;
 
   const isAdmin = user?.role === 'admin';
-  const initial = (user?.full_name ?? 'A').trim().charAt(0).toUpperCase();
+  const initial = (user?.full_name ?? '').trim().charAt(0).toUpperCase();
+  const profileActive = pathname.startsWith(PROFILE_HREF);
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      // The login cookie is what keeps you signed in, so it has to be cleared on the server.
+      const res = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      if (res.status === 405) {
+        await fetch('/api/auth/logout', { method: 'GET', credentials: 'same-origin' });
+      }
+    } catch {
+      /* go to the login page anyway */
+    }
     try {
       localStorage.removeItem('bondville_user');
     } catch {
@@ -140,7 +158,8 @@ export default function Sidebar() {
           </span>
           <button
             onClick={handleSignOut}
-            className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+            disabled={signingOut}
+            className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20 disabled:opacity-60"
           >
             <LogOut className="h-4 w-4" /> Sign out
           </button>
@@ -159,6 +178,16 @@ export default function Sidebar() {
               <Icon className="h-4 w-4" /> {label}
             </Link>
           ))}
+          {user && (
+            <Link
+              href={PROFILE_HREF}
+              className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                profileActive ? 'bg-white text-red-700' : 'bg-white/10 text-white hover:bg-white/20'
+              }`}
+            >
+              <UserRound className="h-4 w-4" /> My Profile
+            </Link>
+          )}
         </nav>
       </header>
 
@@ -222,19 +251,38 @@ export default function Sidebar() {
             </div>
           )}
 
-          <div className="flex items-center gap-3 rounded-xl bg-black/25 px-3 py-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-sm font-bold text-red-700">
-              {initial}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-bold leading-tight">{user?.full_name ?? ''}</p>
-              {user && <p className="text-[10px] font-medium uppercase tracking-wider text-white/60">{user.role}</p>}
-            </div>
+          <div className="flex items-center gap-2 rounded-xl bg-black/25 p-2">
+            {user ? (
+              // Clicking the name opens the My Profile page
+              <Link
+                href={PROFILE_HREF}
+                title="My Profile"
+                aria-label="Open My Profile"
+                aria-current={profileActive ? 'page' : undefined}
+                className={`flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1.5 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+                  profileActive ? 'bg-white/20' : 'hover:bg-white/10'
+                }`}
+              >
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-sm font-bold text-red-700">
+                  {initial}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold leading-tight">{user.full_name}</p>
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-white/60">{user.role}</p>
+                </div>
+              </Link>
+            ) : (
+              <div className="flex min-w-0 flex-1 items-center gap-3 px-2 py-1.5" aria-busy={!sessionLoaded}>
+                <div className={`h-9 w-9 shrink-0 rounded-full bg-white/20 ${sessionLoaded ? '' : 'animate-pulse'}`} />
+                <p className="truncate text-xs text-white/70">{sessionLoaded ? 'Not signed in' : ''}</p>
+              </div>
+            )}
             <button
               onClick={handleSignOut}
+              disabled={signingOut}
               aria-label="Sign out"
               title="Sign out"
-              className="rounded-lg p-2 text-white/80 transition hover:bg-white/15 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              className="rounded-lg p-2 text-white/80 transition hover:bg-white/15 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:opacity-60"
             >
               <LogOut className="h-5 w-5" />
             </button>
